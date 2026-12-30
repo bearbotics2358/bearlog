@@ -33,6 +33,22 @@ BearLog supports some configuration options. By default, it will always log to `
 BearLog::SetOptions(BearLogOptions(BearLogOptions::NTPublish::Yes, BearLogOptions::LogWithNTPrefix::Yes));
 ```
 
+### CAN bus status
+
+Enable extras to sample the roboRIO CAN bus at 50 Hz, even without a power distribution module:
+
+```cpp
+BearLog::SetOptions(BearLogOptions(BearLogOptions::NTPublish::Yes,
+                                   BearLogOptions::LogWithNTPrefix::Yes,
+                                   BearLogOptions::LogExtras::Yes));
+```
+
+Each sample reads `frc::RobotController::GetCANStatus()` once. Under
+`/Robot/SystemStats/CAN/`, `BusUtilization` is WPILib's `percentBusUtilization`
+value without rescaling. `ReceiveErrorCount`, `TransmitErrorCount`, `BusOffCount`
+and `TxFullCount` are integer counters. They use the same file prefix and
+NetworkTables options as other BearLog entries. Extras are off by default.
+
 ## Acknowledgments
 
 BearLog was inspired by the highly configurable and extremely simple interface of [DogLog](https://doglog.dev). So thank you to [Team 581](https://github.com/team581) and all the DogLog contributors!

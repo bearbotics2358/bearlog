@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <mutex>
 
 #include <frc/geometry/Pose3d.h>
@@ -62,23 +63,29 @@ public:
   BearLog& operator=(const BearLog&) = delete;
 
   static void SetOptions(BearLogOptions options) {
-    GetInstance().m_Options = options;
-
-    GetInstance().m_DataLogger.SetShouldUseNTTablePrefix(options.ShouldLogToFileWithNTPrefix());
+    auto& logger = GetInstance();
+    {
+      const std::lock_guard<std::mutex> lock(logger.m_LogMutex);
+      logger.m_Options = options;
+      logger.m_DataLogger.SetShouldUseNTTablePrefix(options.ShouldLogToFileWithNTPrefix());
+    }
 
     StartLoggingExtrasIfNeeded();
   }
 
   static void StartLoggingExtrasIfNeeded() {
-    if (GetInstance().m_Options.ShouldLogExtras()) {
-      // Enable the logging loop to log the PDH information (and other extras) at 50Hz
+    if (IsEnabled() && ShouldLogExtras()) {
+      // Sample CAN status and any configured PDH at 50 Hz.
       static const units::second_t kLoopPeriodSeconds = 0.02_s;
       GetInstance().m_InternalLogNotifier.StartPeriodic(kLoopPeriodSeconds);
+    } else {
+      GetInstance().m_InternalLogNotifier.Stop();
     }
   }
 
   void LogExtras() {
-    if (IsEnabled()) {
+    if (IsEnabled() && ShouldLogExtras()) {
+      LogCan();
       LogPdh();
     }
   }
@@ -140,6 +147,7 @@ public:
       return;
     }
 
+    const std::lock_guard<std::mutex> lock(GetInstance().m_LogMutex);
     uint64_t now = frc::RobotController::GetFPGATime();
 
     GetInstance().m_DataLogger.Log(now, key, value);
@@ -153,6 +161,7 @@ public:
       return;
     }
 
+    const std::lock_guard<std::mutex> lock(GetInstance().m_LogMutex);
     uint64_t now = frc::RobotController::GetFPGATime();
 
     GetInstance().m_DataLogger.Log(now, key, value);
@@ -166,6 +175,7 @@ public:
       return;
     }
 
+    const std::lock_guard<std::mutex> lock(GetInstance().m_LogMutex);
     uint64_t now = frc::RobotController::GetFPGATime();
 
     GetInstance().m_DataLogger.Log(now, key, value);
@@ -179,6 +189,7 @@ public:
       return;
     }
 
+    const std::lock_guard<std::mutex> lock(GetInstance().m_LogMutex);
     uint64_t now = frc::RobotController::GetFPGATime();
 
     GetInstance().m_DataLogger.Log(now, key, value);
@@ -192,6 +203,7 @@ public:
       return;
     }
 
+    const std::lock_guard<std::mutex> lock(GetInstance().m_LogMutex);
     uint64_t now = frc::RobotController::GetFPGATime();
 
     GetInstance().m_DataLogger.Log(now, key, value);
@@ -205,6 +217,7 @@ public:
       return;
     }
 
+    const std::lock_guard<std::mutex> lock(GetInstance().m_LogMutex);
     uint64_t now = frc::RobotController::GetFPGATime();
 
     GetInstance().m_DataLogger.Log(now, key, value);
@@ -218,6 +231,7 @@ public:
       return;
     }
 
+    const std::lock_guard<std::mutex> lock(GetInstance().m_LogMutex);
     uint64_t now = frc::RobotController::GetFPGATime();
 
     GetInstance().m_DataLogger.Log(now, key, value);
@@ -231,6 +245,7 @@ public:
       return;
     }
 
+    const std::lock_guard<std::mutex> lock(GetInstance().m_LogMutex);
     uint64_t now = frc::RobotController::GetFPGATime();
 
     GetInstance().m_DataLogger.Log(now, key, value);
@@ -247,6 +262,7 @@ public:
 
     // @todo Add a better compiler error message when the Units class doesn't support the necessary functions
 
+    const std::lock_guard<std::mutex> lock(GetInstance().m_LogMutex);
     uint64_t now = frc::RobotController::GetFPGATime();
 
     std::string key_with_units = key + "(" + value.abbreviation() + ")";
@@ -258,6 +274,21 @@ public:
   }
 
 private:
+  static bool ShouldLogExtras() {
+    const std::lock_guard<std::mutex> lock(GetInstance().m_LogMutex);
+    return GetInstance().m_Options.ShouldLogExtras();
+  }
+
+  void LogCan() {
+    const auto status = frc::RobotController::GetCANStatus();
+    static const std::string kCanPrefix = "SystemStats/CAN/";
+    BearLog::Log(kCanPrefix + "BusUtilization", static_cast<double>(status.percentBusUtilization));
+    BearLog::Log(kCanPrefix + "BusOffCount", status.busOffCount);
+    BearLog::Log(kCanPrefix + "TxFullCount", status.txFullCount);
+    BearLog::Log(kCanPrefix + "ReceiveErrorCount", status.receiveErrorCount);
+    BearLog::Log(kCanPrefix + "TransmitErrorCount", status.transmitErrorCount);
+  }
+
   // Make the constructor private to disallow direct instantiation of BearLog
   BearLog()
       : m_IsEnabled(true),
@@ -274,7 +305,9 @@ private:
   // Mutex to protect multiple threads accessing m_Pdh
   std::mutex m_PdhMutex;
 
-  bool m_IsEnabled;
+  // The extras notifier and robot code share the writers' entry and publisher maps.
+  std::mutex m_LogMutex;
+  std::atomic<bool> m_IsEnabled;
   DataLogWriter m_DataLogger;
   NetworkTablesWriter m_NTLogger;
   BearLogOptions m_Options;
